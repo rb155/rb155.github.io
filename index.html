@@ -201,20 +201,49 @@
             }
           }, [view, uid]);
 
-          const groupedEvents = useMemo(() => {
+          const handleToggleComplete = async (eventId) => {
+            const newState = !completedIds[eventId];
+            
+            const newCompleted = { ...completedIds };
+            if (newState) newCompleted[eventId] = true;
+            else delete newCompleted[eventId];
+            
+            setCompletedIds(newCompleted);
+            localStorage.setItem('moodle_completed', JSON.stringify(newCompleted));
+
+            try {
+              await fetch('https://pages-api4.vercel.app/api/tasks', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ uid: uid, id: eventId, isCompleted: newState })
+              });
+            } catch (error) { console.error("API error", error); }
+          };
+
+          const { groupedEvents, overdueEvents } = useMemo(() => {
             const today = new Date();
             today.setHours(0, 0, 0, 0);
 
-            const groups = events.reduce((acc, ev) => {
-              if (ev.end && ev.end < today) return acc;
-              const dateStr = ev.start.toLocaleDateString('he-IL', { weekday: 'long', year: 'numeric', month: 'numeric', day: 'numeric' });
-              if (!acc[dateStr]) acc[dateStr] = [];
-              acc[dateStr].push(ev);
-              return acc;
-            }, {});
+            const groups = {};
+            const overdue = [];
 
-            return groups;
-          }, [events]);
+            events.forEach((ev) => {
+              const dueDate = ev.end || ev.start;
+              if (dueDate < today) {
+                if (!completedIds[ev.id]) {
+                  overdue.push(ev);
+                }
+                return;
+              }
+              const dateStr = ev.start.toLocaleDateString('he-IL', { weekday: 'long', year: 'numeric', month: 'numeric', day: 'numeric' });
+              if (!groups[dateStr]) groups[dateStr] = [];
+              groups[dateStr].push(ev);
+            });
+
+            overdue.sort((a, b) => (b.end || b.start) - (a.end || a.start));
+
+            return { groupedEvents: groups, overdueEvents: overdue };
+          }, [events, completedIds]);
 
           const LandingView = () => (
             <div className="min-h-screen flex flex-col items-center justify-center p-6 bg-gradient-to-b from-blue-50 to-white animate-fade-in text-center">
@@ -366,7 +395,7 @@
               )}
 
               <div className="p-4 space-y-6">
-                {!loading && Object.keys(groupedEvents).length === 0 && !error && (
+                {!loading && Object.keys(groupedEvents).length === 0 && overdueEvents.length === 0 && !error && (
                   <div className="text-center py-12 bg-white rounded-3xl border border-gray-100 shadow-sm mt-8">
                     <div className="bg-gray-50 w-20 h-20 mx-auto rounded-full flex items-center justify-center mb-4">
                       <CalendarIcon className="w-10 h-10 text-gray-300" />
@@ -386,31 +415,14 @@
                         const isCompleted = completedIds[ev.id];
                         
                         return (
-                        <label key={idx} className={`block bg-white rounded-2xl p-4 shadow-sm border border-gray-100 transition-all relative overflow-hidden group active:scale-[0.98] cursor-pointer ${isCompleted ? 'opacity-60 bg-gray-50' : 'hover:shadow-md'}`}>
+                        <label key={ev.id || idx} className={`block bg-white rounded-2xl p-4 shadow-sm border border-gray-100 transition-all relative overflow-hidden group active:scale-[0.98] cursor-pointer ${isCompleted ? 'opacity-60 bg-gray-50' : 'hover:shadow-md'}`}>
                           <div className={`absolute top-0 right-0 w-1.5 h-full transition-colors ${isCompleted ? 'bg-green-500' : 'bg-blue-500'}`} />
                           
                           <div className="flex items-start gap-3.5 pr-1">
                             <input 
                               type="checkbox" 
                               checked={!!isCompleted}
-                              onChange={async () => {
-                                const newState = !isCompleted;
-                                
-                                const newCompleted = { ...completedIds };
-                                if (newState) newCompleted[ev.id] = true;
-                                else delete newCompleted[ev.id];
-                                
-                                setCompletedIds(newCompleted);
-                                localStorage.setItem('moodle_completed', JSON.stringify(newCompleted));
-
-                                try {
-                                  await fetch('https://pages-api4.vercel.app/api/tasks', {
-                                    method: 'POST',
-                                    headers: { 'Content-Type': 'application/json' },
-                                    body: JSON.stringify({ uid: uid, id: ev.id, isCompleted: newState })
-                                  });
-                                } catch (error) { console.error("API error", error); }
-                              }}
+                              onChange={() => handleToggleComplete(ev.id)}
                               className="mt-1 text-blue-600 focus:ring-blue-500 border-gray-300"
                             />
                             
@@ -455,6 +467,74 @@
                     </div>
                   </div>
                 ))}
+
+                {overdueEvents.length > 0 && (
+                  <div className={`space-y-3 ${Object.keys(groupedEvents).length > 0 ? 'pt-6 border-t border-gray-200' : ''}`}>
+                    <h2 className="text-sm font-bold text-red-700 bg-red-50 border border-red-100 px-4 py-1.5 rounded-full inline-flex items-center gap-1.5">
+                      <AlertCircle className="w-4 h-4 text-red-500" />
+                      מטלות שלא הושלמו ({overdueEvents.length})
+                    </h2>
+                    <div className="space-y-3">
+                      {overdueEvents.map((ev, idx) => (
+                        <label key={ev.id || idx} className="block bg-white rounded-2xl p-4 shadow-sm border border-red-100 transition-all relative overflow-hidden group active:scale-[0.98] cursor-pointer hover:shadow-md">
+                          <div className="absolute top-0 right-0 w-1.5 h-full transition-colors bg-red-500" />
+                          
+                          <div className="flex items-start gap-3.5 pr-1">
+                            <input 
+                              type="checkbox" 
+                              checked={false}
+                              onChange={() => handleToggleComplete(ev.id)}
+                              className="mt-1 text-red-600 focus:ring-red-500 border-gray-300"
+                            />
+                            
+                            <div className="flex-1 min-w-0">
+                              <h3 className="text-base font-bold mb-1.5 text-gray-900">
+                                {ev.title}
+                              </h3>
+                              
+                              <div className="flex flex-wrap gap-2 text-xs font-medium text-gray-600">
+                                <div className="flex items-center gap-1 bg-red-50 text-red-700 px-2.5 py-1 rounded-md border border-red-100 flex-shrink-0">
+                                  <CalendarIcon className="w-3.5 h-3.5 text-red-500" />
+                                  <span>
+                                    {ev.start.toLocaleDateString('he-IL', { weekday: 'short', day: 'numeric', month: 'numeric', year: 'numeric' })}
+                                  </span>
+                                </div>
+
+                                {ev.course && (
+                                  <div className="flex items-center gap-1 bg-blue-50 text-blue-700 px-2.5 py-1 rounded-md border border-blue-100 max-w-full">
+                                    <Book className="w-3.5 h-3.5 flex-shrink-0" />
+                                    <span className="truncate">{ev.course}</span>
+                                  </div>
+                                )}
+
+                                <div className="flex items-center gap-1 bg-gray-50 px-2.5 py-1 rounded-md border border-gray-100 flex-shrink-0">
+                                  <Clock className="w-3.5 h-3.5 text-blue-500" />
+                                  <span>
+                                    {ev.start.toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' })}
+                                    {ev.end && ` - ${ev.end.toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' })}`}
+                                  </span>
+                                </div>
+                                
+                                {ev.location && (
+                                  <div className="flex items-center gap-1 bg-gray-50 px-2.5 py-1 rounded-md border border-gray-100 max-w-full">
+                                    <MapPin className="w-3.5 h-3.5 text-red-500 flex-shrink-0" />
+                                    <span className="truncate">{ev.location}</span>
+                                  </div>
+                                )}
+                              </div>
+
+                              {ev.description && (
+                                <div className="mt-3 pt-3 border-t border-gray-100 text-xs text-gray-500 whitespace-pre-wrap">
+                                  {ev.description}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           );
